@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "desktop-agent-mcp": {
+      "command": "node",
+      "args": [
+        "/absolute/path/to/desktop-agent-mcp/src/index.mjs"
+      ],
+      "env": {
+        "CHERRY_API_URL": "http://127.0.0.1:23333",
+        "CHERRY_API_KEY": ""
+      }
+    }
+  }
+}
