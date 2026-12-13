@@ -1,7 +1,7 @@
 {
   "name": "desktop-agent-mcp",
-  "version": "1.1.0",
-  "description": "Unified MCP Server for Antigravity (and any MCP client) to orchestrate local desktop Codex, Cherry Studio, and DeepSeek Harness",
+  "version": "1.2.0",
+  "description": "Unified MCP Server for Antigravity (and any MCP client) to orchestrate local desktop Codex, Cherry Studio, DeepSeek Harness, and ChatGPT Desktop",
   "type": "module",
   "license": "MIT",
   "main": "src/index.mjs",
@@ -15,7 +15,7 @@
     "start": "node src/index.mjs",
     "test": "node --test test/unit/*.test.mjs",
     "test:live": "node test/smoke.live.mjs",
-    "lint:syntax": "node --check src/index.mjs && node --check src/server.mjs && node --check src/orchestrator.mjs"
+    "lint:syntax": "node --check src/index.mjs && node --check src/server.mjs && node --check src/orchestrator.mjs && node --check src/core/cdpClient.mjs && node --check src/adapters/chatgpt.mjs && node --check src/tools/chatgpt.mjs"
   },
   "keywords": [
     "mcp",
@@ -24,6 +24,7 @@
     "codex",
     "cherry-studio",
     "deepseek-harness",
+    "chatgpt-desktop",
     "multi-agent",
     "orchestrator"
   ],

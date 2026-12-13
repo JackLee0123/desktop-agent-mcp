@@ -5,6 +5,7 @@ import { createProviderRegistry } from "./core/provider.mjs";
 import { CodexAdapter } from "./adapters/codex.mjs";
 import { CherryStudioAdapter } from "./adapters/cherry.mjs";
 import { DeepSeekHarnessAdapter } from "./adapters/deepseek.mjs";
+import { ChatGPTDesktopAdapter } from "./adapters/chatgpt.mjs";
 import { TaskOrchestrator } from "./orchestrator.mjs";
 import { createDesktopAgentMcpServer } from "./server.mjs";
 
@@ -13,6 +14,7 @@ const registry = createProviderRegistry([
   new CodexAdapter(config),
   new CherryStudioAdapter(config),
   new DeepSeekHarnessAdapter(config),
+  new ChatGPTDesktopAdapter(config),
 ]);
 const orchestrator = new TaskOrchestrator(registry);
 const server = createDesktopAgentMcpServer({ registry, orchestrator });

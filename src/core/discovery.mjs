@@ -89,12 +89,42 @@ export function resolveWindowsShortcut(shortcutName) {
   }
 }
 
+const DEFAULT_CHATGPT_CDP_PORT = 9229;
+
+/**
+ * Resolve the ChatGPT Desktop executable / execution alias across platforms.
+ * On Windows, OpenAI's official unified ChatGPT/Codex MSIX installs `chatgpt-desktop.exe`
+ * as a Windows App Execution Alias under `%LOCALAPPDATA%\Microsoft\WindowsApps`.
+ */
+export function resolveChatGptExecutable() {
+  const fromCandidates = firstExisting([
+    process.env.CHATGPT_EXE,
+    IS_WIN ? join(LOCALAPPDATA, "Microsoft", "WindowsApps", "chatgpt-desktop.exe") : "",
+    IS_WIN ? join(LOCALAPPDATA, "Programs", "ChatGPT", "ChatGPT.exe") : "",
+    IS_WIN ? join(PROGRAM_FILES, "ChatGPT", "ChatGPT.exe") : "",
+    IS_MAC ? "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT" : "",
+  ]);
+  if (fromCandidates) return fromCandidates;
+
+  if (IS_WIN) {
+    const onPath = resolveOnPath("chatgpt-desktop.exe");
+    if (onPath) return onPath;
+    const fromShortcut = resolveWindowsShortcut("ChatGPT.lnk");
+    if (fromShortcut) return fromShortcut;
+  }
+
+  return "";
+}
+
 /**
  * Resolve runtime configuration for all supported desktop agents without hardcoding user-specific paths.
  */
 export function resolveConfig() {
   const codexHome = process.env.CODEX_HOME || join(HOME, ".codex");
   const dshHome = process.env.DSH_HOME || join(HOME, ".dsh");
+  const chatgptExe = resolveChatGptExecutable();
+  const chatgptCdpPort = Number.parseInt(process.env.CHATGPT_CDP_PORT || "", 10) || DEFAULT_CHATGPT_CDP_PORT;
+  const chatgptCdpUrl = (process.env.CHATGPT_CDP_URL || `http://127.0.0.1:${chatgptCdpPort}`).replace(/\/+$/, "");
 
   const codexJsEntry = firstExisting([
     process.env.CODEX_JS_ENTRY,
@@ -160,6 +190,12 @@ export function resolveConfig() {
       home: dshHome,
       sessionMcpStateFile: join(dshHome, "state", "dsh-session-mcp.json"),
       workspaceStateFile: join(dshHome, "storages", "workspace.json"),
+    },
+    chatgpt: {
+      exe: chatgptExe,
+      cdpPort: chatgptCdpPort,
+      cdpUrl: chatgptCdpUrl,
+      defaultModel: process.env.CHATGPT_DEFAULT_MODEL || "",
     },
   };
 }

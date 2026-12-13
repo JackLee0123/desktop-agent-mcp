@@ -7,7 +7,8 @@
       ],
       "env": {
         "CHERRY_API_URL": "http://127.0.0.1:23333",
-        "CHERRY_API_KEY": ""
+        "CHERRY_API_KEY": "",
+        "CHATGPT_CDP_PORT": "9229"
       }
     }
   }

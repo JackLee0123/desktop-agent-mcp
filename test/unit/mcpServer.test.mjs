@@ -70,10 +70,25 @@ function createMockRegistry() {
         return { tools: [] };
       },
     },
+    {
+      ...mkBase("chatgpt", "GPT-6.2"),
+      async listConversations() {
+        return { total: 1, items: [{ id: "conv-1", title: "Demo" }] };
+      },
+      async readConversation(conversationId) {
+        return { id: conversationId, messages: [] };
+      },
+      async openConversation(conversationId) {
+        return { provider: "chatgpt", opened: conversationId ? "conversation" : "new_chat", conversationId: conversationId || null };
+      },
+      async switchMode(mode) {
+        return { provider: "chatgpt", mode, switched: true };
+      },
+    },
   ]);
 }
 
-test("McpServer exposes all 22 tools and handles unified orchestration calls over MCP protocol", async () => {
+test("McpServer exposes all 27 tools and handles unified orchestration calls over MCP protocol", async () => {
   const registry = createMockRegistry();
   const orchestrator = new TaskOrchestrator(registry);
   const server = createDesktopAgentMcpServer({ registry, orchestrator });
@@ -85,13 +100,18 @@ test("McpServer exposes all 22 tools and handles unified orchestration calls ove
 
   try {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 22);
+    assert.equal(tools.length, 27);
     const names = new Set(tools.map((t) => t.name));
     assert.ok(names.has("desktop_agents_status"));
     assert.ok(names.has("list_models"));
     assert.ok(names.has("set_default_model"));
     assert.ok(names.has("delegate_task"));
     assert.ok(names.has("dsh_models"));
+    assert.ok(names.has("chatgpt_models"));
+    assert.ok(names.has("chatgpt_conversations"));
+    assert.ok(names.has("chatgpt_conversation_read"));
+    assert.ok(names.has("chatgpt_open_conversation"));
+    assert.ok(names.has("chatgpt_switch_mode"));
 
     const callJson = async (name, args = {}) => {
       const res = await client.callTool({ name, arguments: args });
@@ -103,11 +123,20 @@ test("McpServer exposes all 22 tools and handles unified orchestration calls ove
     assert.equal(status.codex.available, true);
     assert.equal(status.cherry_studio.available, true);
     assert.equal(status.deepseek_harness.available, true);
+    assert.equal(status.chatgpt.available, true);
 
     const allModels = await callJson("list_models");
     assert.equal(allModels.codex.ok, true);
     assert.equal(allModels.cherry_studio.ok, true);
     assert.equal(allModels.deepseek_harness.ok, true);
+    assert.equal(allModels.chatgpt.ok, true);
+
+    const chatgptDelegated = await callJson("delegate_task", {
+      provider: "chatgpt",
+      prompt: "hello chatgpt",
+    });
+    assert.equal(chatgptDelegated.status, "completed");
+    assert.equal(chatgptDelegated.output, "chatgpt:hello chatgpt");
 
     const switched = await callJson("set_default_model", {
       provider: "deepseek_harness",

@@ -87,6 +87,30 @@ async function main() {
     console.log("status:", res.data?.status, "output:", res.data?.output, "usage:", res.data?.usage);
   }
 
+  if (status.data?.chatgpt?.available) {
+    console.log("\n=== 6. live chatgpt (desktop CDP) ===");
+    const convs = await callTool(client, "chatgpt_conversations", { limit: 3 });
+    console.log("recent conversations:", convs.data?.items?.length ?? 0);
+    const res = await callTool(client, "delegate_task", {
+      provider: "chatgpt",
+      ...(process.env.LIVE_CHATGPT_MODEL ? { model: process.env.LIVE_CHATGPT_MODEL } : {}),
+      prompt: "Reply with exactly one word: CHATGPT_OK",
+      timeoutMs: 60_000,
+    });
+    console.log(
+      "status:",
+      res.data?.status,
+      "sessionId:",
+      res.data?.sessionId,
+      "model:",
+      res.data?.model,
+      "output:",
+      res.data?.output,
+      "error:",
+      res.data?.error || "none"
+    );
+  }
+
   await client.close();
   console.log("\nLive smoke test complete.");
 }

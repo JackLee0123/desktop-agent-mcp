@@ -2,6 +2,7 @@ export const PROVIDER_IDS = /** @type {const} */ ([
   "codex",
   "cherry_studio",
   "deepseek_harness",
+  "chatgpt",
 ]);
 
 /**

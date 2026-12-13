@@ -3,6 +3,7 @@ import { registerOrchestratorTools } from "./tools/orchestrator.mjs";
 import { registerCodexTools } from "./tools/codex.mjs";
 import { registerCherryTools } from "./tools/cherry.mjs";
 import { registerDeepSeekTools } from "./tools/deepseek.mjs";
+import { registerChatGptTools } from "./tools/chatgpt.mjs";
 
 /**
  * Construct a configured `McpServer` bound to the given provider registry and task orchestrator.
@@ -18,6 +19,7 @@ export function createDesktopAgentMcpServer({ registry, orchestrator }) {
   registerCodexTools(server, registry.get("codex"));
   registerCherryTools(server, registry.get("cherry_studio"));
   registerDeepSeekTools(server, registry.get("deepseek_harness"));
+  registerChatGptTools(server, registry.get("chatgpt"));
 
   return server;
 }

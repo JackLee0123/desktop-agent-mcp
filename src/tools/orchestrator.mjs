@@ -8,7 +8,7 @@ export function registerOrchestratorTools(server, { registry, orchestrator }) {
   registerTool(
     server,
     "desktop_agents_status",
-    "Check health, capabilities, default models, and local endpoints of desktop Codex, Cherry Studio, and DeepSeek Harness.",
+    "Check health, capabilities, default models, and local endpoints of desktop Codex, Cherry Studio, DeepSeek Harness, and ChatGPT Desktop.",
     {},
     async () => {
       const entries = await Promise.all(
@@ -21,7 +21,7 @@ export function registerOrchestratorTools(server, { registry, orchestrator }) {
   registerTool(
     server,
     "desktop_agent_launch",
-    "Launch the desktop GUI application for Codex, Cherry Studio, or DeepSeek Harness.",
+    "Launch the desktop GUI application for Codex, Cherry Studio, DeepSeek Harness, or ChatGPT Desktop (with CDP enabled).",
     {
       target: ProviderEnum.describe("Which desktop application to launch"),
     },
@@ -31,10 +31,10 @@ export function registerOrchestratorTools(server, { registry, orchestrator }) {
   registerTool(
     server,
     "list_models",
-    "List available models across one or all desktop agents (Codex, Cherry Studio, DeepSeek Harness).",
+    "List available models across one or all desktop agents (Codex, Cherry Studio, DeepSeek Harness, ChatGPT Desktop).",
     {
       provider: ProviderEnum.optional().describe(
-        "Filter by a single provider, or omit to query all three desktop agents"
+        "Filter by a single provider, or omit to query all four desktop agents"
       ),
     },
     async ({ provider }) => {
@@ -57,10 +57,10 @@ export function registerOrchestratorTools(server, { registry, orchestrator }) {
   registerTool(
     server,
     "set_default_model",
-    "Switch and persist the default model for Codex (~/.codex/config.toml), DeepSeek Harness (cordis.patch.yml), or Cherry Studio (MCP default preference).",
+    "Switch and persist the default model for Codex (~/.codex/config.toml), DeepSeek Harness (cordis.patch.yml), Cherry Studio (MCP preference), or ChatGPT Desktop (UI picker + MCP preference).",
     {
       provider: ProviderEnum.describe("Target desktop agent whose default model should be changed"),
-      model: z.string().min(1).describe("Model ID (or short name for Cherry Studio; `provider::modelId` supported for DeepSeek Harness)"),
+      model: z.string().min(1).describe("Model ID (or short name for Cherry Studio / ChatGPT Desktop; `provider::modelId` supported for DeepSeek Harness)"),
       effort: z
         .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
         .optional()
@@ -81,7 +81,7 @@ export function registerOrchestratorTools(server, { registry, orchestrator }) {
   registerTool(
     server,
     "delegate_task",
-    "Delegate a prompt or coding task to desktop Codex, Cherry Studio, or DeepSeek Harness. Supports sync (wait=true) or async background (wait=false) execution, per-task model switching, and session continuation via sessionId.",
+    "Delegate a prompt or coding task to desktop Codex, Cherry Studio, DeepSeek Harness, or ChatGPT Desktop. Supports sync (wait=true) or async background (wait=false) execution, per-task model switching, and session continuation via sessionId.",
     {
       provider: ProviderEnum.describe("Target desktop agent provider"),
       prompt: z.string().min(1).describe("Instruction or question to send to the target agent"),
@@ -92,11 +92,11 @@ export function registerOrchestratorTools(server, { registry, orchestrator }) {
       sessionId: z
         .string()
         .optional()
-        .describe("Optional native threadId (Codex) or sessionId (Cherry Studio / DeepSeek Harness) to continue a conversation"),
+        .describe("Optional native threadId (Codex), conversationId (ChatGPT Desktop), or sessionId (Cherry Studio / DeepSeek Harness) to continue a conversation"),
       model: z
         .string()
         .optional()
-        .describe("Optional model override (Codex slug, Cherry Studio full/short name, or DeepSeek Harness model/`provider::model`)"),
+        .describe("Optional model override (Codex slug, Cherry Studio full/short name, DeepSeek Harness model/`provider::model`, or ChatGPT Desktop model name/slug)"),
       modelProvider: z
         .string()
         .optional()
