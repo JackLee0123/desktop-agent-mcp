@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { guardChildStdio, killProcessTree } from "./process.mjs";
 
 const DEFAULT_RPC_TIMEOUT_MS = 30_000;
 const MAX_STDERR_LINES = 50;
@@ -24,7 +25,9 @@ export class JsonRpcStdioClient {
   }
 
   get isRunning() {
-    return Boolean(this.proc && !this.proc.killed && this.proc.exitCode === null);
+    return Boolean(
+      this.proc && !this.proc.killed && this.proc.exitCode === null && this.proc.signalCode === null
+    );
   }
 
   start() {
@@ -41,6 +44,10 @@ export class JsonRpcStdioClient {
 
     this.proc = proc;
     this.stderrTail = [];
+    // Child may die before we finish writing (EPIPE); never let that crash the MCP server.
+    guardChildStdio(proc, (err) => {
+      if (this.proc === proc) this._rejectAllPending(err);
+    });
 
     proc.stderr?.on("data", (chunk) => {
       for (const line of chunk.toString("utf8").split(/\r?\n/)) {
@@ -65,6 +72,8 @@ export class JsonRpcStdioClient {
     });
 
     proc.on("exit", (code, signal) => {
+      // Ignore exit events from a previous process that was replaced via close()/start().
+      if (this.proc !== proc) return;
       const tail = this.stderrTail.slice(-5).join(" | ");
       const err = new Error(
         `JSON-RPC process exited (code=${code}, signal=${signal})${tail ? `: ${tail}` : ""}`
@@ -76,7 +85,12 @@ export class JsonRpcStdioClient {
     });
 
     proc.on("error", (err) => {
+      if (this.proc !== proc) return;
+      // Spawn failure (e.g. ENOENT): `exit` may never fire, so mark the client as stopped.
       this._rejectAllPending(err);
+      this.proc = null;
+      this.rl = null;
+      this.onExit?.({ code: null, signal: null, error: err });
     });
   }
 
@@ -177,10 +191,12 @@ export class JsonRpcStdioClient {
       this.rl = null;
     }
     if (this.proc) {
-      try {
-        this.proc.kill();
-      } catch {}
+      const proc = this.proc;
       this.proc = null;
+      try {
+        proc.stdin?.end();
+      } catch {}
+      killProcessTree(proc);
     }
   }
 }

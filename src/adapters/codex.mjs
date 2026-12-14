@@ -227,7 +227,7 @@ export class CodexAdapter {
   /**
    * Shared turn event collector for both `turn/start` and `review/start`.
    */
-  _collectTurn({ threadId, approvalPolicy, timeoutMs, signal, onEvent, startRpc }) {
+  _collectTurn({ threadId, approvalPolicy, timeoutMs, signal, onEvent, onProgress, startRpc }) {
     const deltas = [];
     const completedMessages = [];
     const reasoningDeltas = [];
@@ -235,12 +235,20 @@ export class CodexAdapter {
     let turnId = null;
     let turnError = null;
 
+    if (this.threadWatchers.has(threadId)) {
+      return Promise.reject(
+        new Error(`Codex thread ${threadId} already has an active turn in this MCP server. Wait for it or cancel it first.`)
+      );
+    }
+
     return new Promise((resolve, reject) => {
       let settled = false;
+      // Declared up-front so cleanup() never hits a TDZ ReferenceError when aborting early.
+      let timer = null;
 
       const cleanup = () => {
         this.threadWatchers.delete(threadId);
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
         if (signal) signal.removeEventListener("abort", onAbort);
       };
 
@@ -272,22 +280,22 @@ export class CodexAdapter {
         }
       };
 
-      const onAbort = async () => {
-        await interruptSafely();
-        finish("cancelled", { error: "Task cancelled by caller" });
+      const onAbort = () => {
+        interruptSafely()
+          .catch(() => {})
+          .finally(() => finish("cancelled", { error: "Task cancelled by caller" }));
       };
 
-      if (signal) {
-        if (signal.aborted) {
-          onAbort();
-          return;
-        }
-        signal.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) {
+        finish("cancelled", { error: "Task cancelled before the turn started" });
+        return;
       }
+      signal?.addEventListener("abort", onAbort, { once: true });
 
-      const timer = setTimeout(async () => {
-        await interruptSafely();
-        finish("timeout", { error: `Codex turn timed out after ${timeoutMs}ms` });
+      timer = setTimeout(() => {
+        interruptSafely()
+          .catch(() => {})
+          .finally(() => finish("timeout", { error: `Codex turn timed out after ${timeoutMs}ms` }));
       }, timeoutMs);
 
       this.threadWatchers.set(threadId, {
@@ -299,6 +307,7 @@ export class CodexAdapter {
             turnId = params.turn.id;
           } else if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
             deltas.push(params.delta);
+            onProgress?.(deltas.join(""));
           } else if (
             (method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") &&
             typeof params.delta === "string"
@@ -359,8 +368,12 @@ export class CodexAdapter {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     signal,
     onEvent,
+    onProgress,
   }) {
     await this.ensureConnected();
+    if (signal?.aborted) {
+      return { provider: this.id, status: "cancelled", sessionId: sessionId || null, output: "", error: "Task cancelled before execution" };
+    }
 
     let activeThreadId = sessionId;
     if (activeThreadId) {
@@ -391,6 +404,7 @@ export class CodexAdapter {
       timeoutMs,
       signal,
       onEvent,
+      onProgress,
       startRpc: () =>
         this.request(
           "turn/start",
@@ -413,6 +427,7 @@ export class CodexAdapter {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     signal,
     onEvent,
+    onProgress,
   }) {
     await this.ensureConnected();
 
@@ -433,6 +448,7 @@ export class CodexAdapter {
       timeoutMs,
       signal,
       onEvent,
+      onProgress,
       startRpc: () =>
         this.request("review/start", { threadId: activeThreadId, delivery: "inline", target }, RPC_TIMEOUT_MS),
     });

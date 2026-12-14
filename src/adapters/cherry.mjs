@@ -6,6 +6,8 @@ import { callStreamableMcp, fetchJsonOrSse } from "../core/httpClient.mjs";
 import { JsonFileStore } from "../core/store.mjs";
 
 const MAX_SESSION_MESSAGES = 40;
+const DEFAULT_TIMEOUT_MS = 180_000;
+const HEALTH_TIMEOUT_MS = 3_000;
 
 /**
  * Adapter for Cherry Studio's built-in local API Server (default http://127.0.0.1:23333).
@@ -64,7 +66,7 @@ export class CherryStudioAdapter {
 
   async status() {
     try {
-      const health = await this._request("/health", { method: "GET" });
+      const health = await this._request("/health", { method: "GET", timeoutMs: HEALTH_TIMEOUT_MS });
       let models = [];
       try {
         models = await this.listModels();
@@ -156,12 +158,17 @@ export class CherryStudioAdapter {
     systemPrompt,
     temperature,
     maxTokens,
+    timeoutMs = DEFAULT_TIMEOUT_MS,
     signal,
   }) {
+    if (signal?.aborted) {
+      return { provider: this.id, status: "cancelled", sessionId: sessionId || null, output: "", error: "Task cancelled before execution" };
+    }
     const resolvedModel = await this.resolveModel(model);
     const activeSessionId = sessionId || `cherry-${randomUUID().slice(0, 8)}`;
 
     let session = this.sessions[activeSessionId];
+    const isNewSession = !session;
     if (!session) {
       session = {
         id: activeSessionId,
@@ -171,7 +178,6 @@ export class CherryStudioAdapter {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-      this.sessions[activeSessionId] = session;
     } else if (systemPrompt) {
       session.systemPrompt = systemPrompt;
     }
@@ -190,11 +196,27 @@ export class CherryStudioAdapter {
       ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
     };
 
-    const data = await this._request("/v1/chat/completions", {
-      method: "POST",
-      body: JSON.stringify(body),
-      signal,
-    });
+    let data;
+    try {
+      data = await this._request("/v1/chat/completions", {
+        method: "POST",
+        body: JSON.stringify(body),
+        signal,
+        timeoutMs,
+      });
+    } catch (err) {
+      if (err?.code === "ETIMEDOUT") {
+        return {
+          provider: this.id,
+          status: "timeout",
+          sessionId: activeSessionId,
+          model: resolvedModel,
+          output: "",
+          error: err.message,
+        };
+      }
+      throw err;
+    }
 
     const choice = data?.choices?.[0];
     const assistantMsg = choice?.message?.content ?? "";
@@ -207,6 +229,8 @@ export class CherryStudioAdapter {
       session.messages = session.messages.slice(-MAX_SESSION_MESSAGES);
     }
     session.updatedAt = new Date().toISOString();
+    // Only register brand-new sessions once the first exchange actually succeeded.
+    if (isNewSession) this.sessions[activeSessionId] = session;
     this.sessionStore.write(this.sessions);
 
     return {
@@ -232,6 +256,12 @@ export class CherryStudioAdapter {
         lastUserPrompt:
           [...s.messages].reverse().find((m) => m.role === "user")?.content?.slice(0, 120) || "",
       }));
+  }
+
+  getSession(sessionId) {
+    const session = this.sessions[sessionId];
+    if (!session) throw new Error(`Cherry Studio session not found: ${sessionId}`);
+    return session;
   }
 
   clearSession(sessionId) {

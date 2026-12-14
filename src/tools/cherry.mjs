@@ -13,12 +13,16 @@ export function registerCherryTools(server, cherry) {
   registerTool(
     server,
     "cherry_sessions",
-    "List or clear persisted multi-turn Cherry Studio chat sessions.",
+    "List, read, or clear persisted multi-turn Cherry Studio chat sessions.",
     {
-      action: z.enum(["list", "clear"]).optional().describe("Action to perform (default: list)"),
-      sessionId: z.string().optional().describe("Session ID to clear (required when action='clear')"),
+      action: z.enum(["list", "get", "clear"]).optional().describe("Action to perform (default: list)"),
+      sessionId: z.string().optional().describe("Session ID (required when action='get' or 'clear')"),
     },
     async ({ action = "list", sessionId }) => {
+      if (action === "get") {
+        if (!sessionId) throw new Error("sessionId is required when action='get'");
+        return cherry.getSession(sessionId);
+      }
       if (action === "clear") {
         if (!sessionId) throw new Error("sessionId is required when action='clear'");
         return cherry.clearSession(sessionId);

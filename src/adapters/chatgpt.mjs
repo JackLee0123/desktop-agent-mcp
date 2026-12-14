@@ -603,13 +603,15 @@ export class ChatGPTDesktopAdapter {
 
     let uiPicker = { items: [], selected: null };
     try {
-      uiPicker = await this._withSession(probe.mainPage.webSocketDebuggerUrl, async (session) => {
-        const win = await this._inspectMainWindow(session);
-        if (win.mode !== "chatgpt") {
-          return { items: [], selected: null };
-        }
-        return this._readUiModelPicker(session);
-      });
+      uiPicker = await this._enqueue(() =>
+        this._withSession(probe.mainPage.webSocketDebuggerUrl, async (session) => {
+          const win = await this._inspectMainWindow(session);
+          if (win.mode !== "chatgpt") {
+            return { items: [], selected: null };
+          }
+          return this._readUiModelPicker(session);
+        })
+      );
     } catch {
       // UI picker unavailable (e.g. currently in Codex mode or collapsed)
     }
@@ -681,10 +683,12 @@ export class ChatGPTDesktopAdapter {
 
     const probe = await this._probeCdp(2500);
     if (probe.connected && probe.mainPage) {
-      const pickerRes = await this._withSession(probe.mainPage.webSocketDebuggerUrl, async (session) => {
-        await this._ensureModeInSession(session, "chatgpt");
-        return this._readUiModelPicker(session, { selectModel: model });
-      });
+      const pickerRes = await this._enqueue(() =>
+        this._withSession(probe.mainPage.webSocketDebuggerUrl, async (session) => {
+          await this._ensureModeInSession(session, "chatgpt");
+          return this._readUiModelPicker(session, { selectModel: model });
+        })
+      );
 
       if (pickerRes.matched) {
         resolvedLabel = pickerRes.matched;
@@ -710,10 +714,12 @@ export class ChatGPTDesktopAdapter {
 
   async switchMode(mode) {
     const probe = await this._ensureConnected();
-    return this._withSession(probe.mainPage.webSocketDebuggerUrl, async (session) => {
-      const res = await this._ensureModeInSession(session, mode);
-      return { provider: this.id, ...res };
-    });
+    return this._enqueue(() =>
+      this._withSession(probe.mainPage.webSocketDebuggerUrl, async (session) => {
+        const res = await this._ensureModeInSession(session, mode);
+        return { provider: this.id, ...res };
+      })
+    );
   }
 
   async listConversations({ limit = 20, offset = 0 } = {}) {
@@ -759,27 +765,29 @@ export class ChatGPTDesktopAdapter {
   }
 
   async openConversation(conversationId) {
-    const probe = await this._ensureConnected();
-
-    if (!conversationId) {
-      await this._withSession(probe.mainPage.webSocketDebuggerUrl, async (session) => {
-        await this._ensureModeInSession(session, "chatgpt");
-        await this._clickNewChat(session);
-      });
-      return { provider: this.id, opened: "new_chat", conversationId: null };
-    }
-
-    if (!SAFE_CONVERSATION_ID_RE.test(conversationId)) {
+    if (conversationId && !SAFE_CONVERSATION_ID_RE.test(conversationId)) {
       throw new Error(`Invalid ChatGPT conversationId: "${conversationId}"`);
     }
+    const probe = await this._ensureConnected();
 
-    await this._withSession(probe.mainPage.webSocketDebuggerUrl, async (session) => {
-      await this._ensureModeInSession(session, "chatgpt");
+    // Serialize with delegate_task so we never navigate away from an in-flight generation.
+    return this._enqueue(async () => {
+      if (!conversationId) {
+        await this._withSession(probe.mainPage.webSocketDebuggerUrl, async (session) => {
+          await this._ensureModeInSession(session, "chatgpt");
+          await this._clickNewChat(session);
+        });
+        return { provider: this.id, opened: "new_chat", conversationId: null };
+      }
+
+      await this._withSession(probe.mainPage.webSocketDebuggerUrl, async (session) => {
+        await this._ensureModeInSession(session, "chatgpt");
+      });
+      await this._openDeepLink(`https://chatgpt.com/c/${conversationId}`);
+      await sleep(1800);
+
+      return { provider: this.id, opened: "conversation", conversationId };
     });
-    await this._openDeepLink(`https://chatgpt.com/c/${conversationId}`);
-    await sleep(1800);
-
-    return { provider: this.id, opened: "conversation", conversationId };
   }
 
   async _clickNewChat(session) {
@@ -847,6 +855,7 @@ export class ChatGPTDesktopAdapter {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     signal,
     onEvent,
+    onProgress,
   }) {
     if (!prompt || !String(prompt).trim()) {
       throw new Error("`prompt` is required.");
@@ -969,17 +978,25 @@ export class ChatGPTDesktopAdapter {
         let lastLocalConvId = null;
         let stablePolls = 0;
 
+        const clickStop = () =>
+          session
+            .eval(`(() => {
+              const stop =
+                document.querySelector('button[data-testid="stop-button"]') ||
+                Array.from(document.querySelectorAll("button")).find((b) => {
+                  const label = (b.getAttribute("aria-label") || "") + " " + (b.innerText || "");
+                  if (!/停止|Stop/i.test(label)) return false;
+                  const r = b.getBoundingClientRect();
+                  return r.width > 0 && r.height > 0;
+                });
+              stop?.click();
+            })()`)
+            .catch(() => {});
+
         while (Date.now() - startTime < timeoutMs) {
           if (signal?.aborted) {
             // Click Stop button in ChatGPT Desktop if still generating
-            await session
-              .eval(`(() => {
-                const stop = Array.from(document.querySelectorAll("button")).find((b) =>
-                  /停止|Stop/i.test((b.getAttribute("aria-label") || "") + " " + (b.innerText || ""))
-                );
-                stop?.click();
-              })()`)
-              .catch(() => {});
+            await clickStop();
             return {
               provider: this.id,
               status: "cancelled",
@@ -1027,6 +1044,7 @@ export class ChatGPTDesktopAdapter {
               lastText = latest.text;
               stablePolls = 0;
               onEvent?.({ type: "delta", messageId: latest.id, length: latest.text.length });
+              onProgress?.(latest.text);
             } else if (!snap.stopVisible && latest.text) {
               stablePolls++;
             }
@@ -1058,6 +1076,8 @@ export class ChatGPTDesktopAdapter {
           }
         }
 
+        // Stop generation so the next queued task does not race a still-streaming answer.
+        await clickStop();
         return {
           provider: this.id,
           status: "timeout",

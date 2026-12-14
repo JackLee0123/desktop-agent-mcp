@@ -1,5 +1,17 @@
 import { randomUUID } from "node:crypto";
 
+export const DEFAULT_HTTP_TIMEOUT_MS = 30_000;
+export const MCP_PROTOCOL_VERSION = "2025-03-26";
+
+/**
+ * Combine an optional caller signal with a timeout so no HTTP request can hang forever.
+ */
+export function withTimeoutSignal(signal, timeoutMs) {
+  if (!timeoutMs || timeoutMs <= 0) return signal;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+}
+
 /**
  * Parse a `text/event-stream` response body into an array of parsed JSON payloads.
  */
@@ -22,9 +34,22 @@ export function parseSseEvents(text) {
  * Execute an HTTP request and decode either JSON or Streamable HTTP SSE responses.
  */
 export async function fetchJsonOrSse(url, options = {}) {
-  const res = await fetch(url, options);
+  const { timeoutMs = DEFAULT_HTTP_TIMEOUT_MS, ...fetchOptions } = options;
+  const signal = withTimeoutSignal(fetchOptions.signal, timeoutMs);
+  let res;
+  let text;
+  try {
+    res = await fetch(url, { ...fetchOptions, signal });
+    text = await res.text();
+  } catch (err) {
+    if (err?.name === "TimeoutError") {
+      const timeoutErr = new Error(`HTTP request to ${url} timed out after ${timeoutMs}ms`);
+      timeoutErr.code = "ETIMEDOUT";
+      throw timeoutErr;
+    }
+    throw err;
+  }
   const contentType = res.headers.get("content-type") || "";
-  const text = await res.text();
 
   if (!res.ok) {
     const err = new Error(`HTTP ${res.status} on ${url}: ${text}`);
@@ -43,8 +68,16 @@ export async function fetchJsonOrSse(url, options = {}) {
     };
   }
 
+  let data = {};
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(`Expected JSON from ${url} but received: ${text.slice(0, 200)}`);
+    }
+  }
   return {
-    data: text ? JSON.parse(text) : {},
+    data,
     events: null,
     headers: res.headers,
     status: res.status,
@@ -63,6 +96,7 @@ export async function callStreamableMcp({
   clientVersion = "1.0.0",
   skipInitialize = false,
   signal,
+  timeoutMs = DEFAULT_HTTP_TIMEOUT_MS,
 }) {
   const baseHeaders = {
     "Content-Type": "application/json",
@@ -71,6 +105,7 @@ export async function callStreamableMcp({
   };
 
   const sendRpc = async (rpcMethod, rpcParams, sessionId) => {
+    const rpcId = randomUUID();
     const { data, events, headers } = await fetchJsonOrSse(url, {
       method: "POST",
       headers: {
@@ -79,27 +114,54 @@ export async function callStreamableMcp({
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
-        id: randomUUID(),
+        id: rpcId,
         method: rpcMethod,
         params: rpcParams,
       }),
       signal,
+      timeoutMs,
     });
-    const lastMessage = events && events.length > 0 ? events[events.length - 1] : data;
+    // SSE streams may interleave server notifications/logs before the actual response.
+    const lastMessage =
+      events && events.length > 0
+        ? events.find((e) => e?.id === rpcId) || events[events.length - 1]
+        : data;
     return {
       message: lastMessage,
       sessionId: headers.get("mcp-session-id") || sessionId || null,
     };
   };
 
+  const sendNotification = async (rpcMethod, sessionId) => {
+    try {
+      await fetchJsonOrSse(url, {
+        method: "POST",
+        headers: {
+          ...baseHeaders,
+          ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", method: rpcMethod }),
+        signal,
+        timeoutMs,
+      });
+    } catch {
+      // Notifications are fire-and-forget (servers typically answer 202 with no body).
+    }
+  };
+
   let sessionId = null;
   if (!skipInitialize && method !== "initialize") {
     const init = await sendRpc("initialize", {
-      protocolVersion: "2024-11-05",
+      protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: {},
       clientInfo: { name: clientName, version: clientVersion },
     });
+    if (init.message?.error) {
+      throw new Error(`MCP initialize failed: ${init.message.error.message || JSON.stringify(init.message.error)}`);
+    }
     sessionId = init.sessionId;
+    // Spec-compliant servers reject requests until the client confirms initialization.
+    await sendNotification("notifications/initialized", sessionId);
   }
 
   const { message } = await sendRpc(method, params, sessionId);

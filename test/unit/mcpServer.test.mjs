@@ -18,8 +18,8 @@ function createMockRegistry() {
     async setDefaultModel(nextModel) {
       return { provider: id, defaultModel: nextModel };
     },
-    async runTask({ prompt }) {
-      return { status: "completed", sessionId: `${id}-sess`, output: `${id}:${prompt}` };
+    async runTask({ prompt, model }) {
+      return { status: "completed", sessionId: `${id}-sess`, model, output: `${id}:${prompt}` };
     },
     launch() {
       return { provider: id, launched: true };
@@ -88,7 +88,7 @@ function createMockRegistry() {
   ]);
 }
 
-test("McpServer exposes all 27 tools and handles unified orchestration calls over MCP protocol", async () => {
+test("McpServer exposes all 29 tools and handles unified orchestration calls over MCP protocol", async () => {
   const registry = createMockRegistry();
   const orchestrator = new TaskOrchestrator(registry);
   const server = createDesktopAgentMcpServer({ registry, orchestrator });
@@ -100,8 +100,10 @@ test("McpServer exposes all 27 tools and handles unified orchestration calls ove
 
   try {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 27);
+    assert.equal(tools.length, 29);
     const names = new Set(tools.map((t) => t.name));
+    assert.ok(names.has("delegate_broadcast"));
+    assert.ok(names.has("task_clear"));
     assert.ok(names.has("desktop_agents_status"));
     assert.ok(names.has("list_models"));
     assert.ok(names.has("set_default_model"));
@@ -150,6 +152,31 @@ test("McpServer exposes all 27 tools and handles unified orchestration calls ove
     });
     assert.equal(delegated.status, "completed");
     assert.equal(delegated.output, "codex:hello world");
+
+    const broadcast = await callJson("delegate_broadcast", {
+      providers: ["codex", "cherry_studio"],
+      prompt: "compare",
+      models: { codex: "gpt-x" },
+    });
+    assert.equal(broadcast.mode, "sync");
+    assert.deepEqual(broadcast.summary, { codex: "completed", cherry_studio: "completed" });
+    assert.equal(broadcast.results.find((r) => r.provider === "codex").model, "gpt-x");
+
+    const asyncBroadcast = await callJson("delegate_broadcast", {
+      providers: ["deepseek_harness", "chatgpt"],
+      prompt: "later",
+      wait: false,
+    });
+    const waited = await callJson("task_wait", {
+      taskIds: asyncBroadcast.tasks.map((t) => t.taskId),
+      mode: "all",
+    });
+    assert.equal(waited.waitTimedOut, false);
+    assert.equal(waited.finished.length, 2);
+
+    const cleared = await callJson("task_clear");
+    assert.ok(cleared.removed >= 4);
+    assert.equal(cleared.remaining, 0);
   } finally {
     await client.close();
     await server.close();

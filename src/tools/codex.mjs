@@ -49,14 +49,14 @@ export function registerCodexTools(server, codex) {
       model: z.string().optional().describe("Optional Codex model slug"),
       timeoutMs: z.number().int().positive().optional(),
     },
-    async ({ cwd, targetType = "uncommittedChanges", branch, sha, instructions, model, timeoutMs }) => {
+    async ({ cwd, targetType = "uncommittedChanges", branch, sha, instructions, model, timeoutMs }, extra) => {
       const targetMap = {
         baseBranch: { type: "baseBranch", branch: branch || "main" },
         commit: { type: "commit", sha: sha || "HEAD" },
         custom: { type: "custom", instructions: instructions || "Review recent changes" },
         uncommittedChanges: { type: "uncommittedChanges" },
       };
-      return codex.runReview({ cwd, target: targetMap[targetType], model, timeoutMs });
+      return codex.runReview({ cwd, target: targetMap[targetType], model, timeoutMs, signal: extra?.signal });
     }
   );
 }

@@ -81,7 +81,7 @@ npm install
 
 ---
 
-## MCP 工具一览（共 27 个）
+## MCP 工具一览（共 29 个）
 
 ### 统一编排与模型管理（`src/tools/orchestrator.mjs`）
 | 工具名 | 说明 |
@@ -90,11 +90,13 @@ npm install
 | `desktop_agent_launch` | 拉起指定桌面端 GUI 应用（ChatGPT Desktop 会自动携带 `--remote-debugging-port` 启动） |
 | `list_models` | 统一查询单个或全部四端桌面应用的可用模型列表 |
 | `set_default_model` | 持久化切换指定端的默认模型（Codex 写 `config.toml`，DSH 更新 `cordis.patch.yml`，Cherry / ChatGPT 写本地偏好并同步切换桌面模型） |
-| `delegate_task` | 向四端任意 Agent 委派任务，支持同步 (`wait=true`)、异步后台并行 (`wait=false`)、单次切模型与 `sessionId` 续聊 |
-| `task_status` | 查询异步委派任务的当前状态、事件数与输出 |
-| `task_wait` | 等待后台异步任务完成并取回结果 |
-| `task_cancel` | 中断正在运行的任务（Codex `turn/interrupt` / Cherry HTTP Abort / DSH 进程终止 / ChatGPT 桌面点击停止） |
+| `delegate_task` | 向四端任意 Agent 委派任务，支持同步 (`wait=true`)、异步后台并行 (`wait=false`)、单次切模型、`sessionId` 续聊、MCP 进度通知与客户端取消联动 |
+| `delegate_broadcast` | 将同一提示词并行扇出到多个桌面端 Agent（支持按 provider 分别指定模型），一次取回全部结果或批量异步任务 ID |
+| `task_status` | 查询委派任务的当前状态、耗时、事件数、运行中 `partialOutput` 实时片段与最终输出 |
+| `task_wait` | 等待单个 (`taskId`) 或多个 (`taskIds`, 支持 `mode="all" \| "any"`) 后台异步任务完成并取回结果 |
+| `task_cancel` | 中断正在运行的任务（Codex `turn/interrupt` / Cherry HTTP Abort / DSH 进程树终止 / ChatGPT 桌面点击停止） |
 | `task_list` | 列出近期任务列表（支持按 provider/status 过滤） |
+| `task_clear` | 清理已完成的历史任务记录（支持按 `olderThanMs` 过滤，保留运行中任务） |
 
 ### Codex 专有工具（`src/tools/codex.mjs`）
 | 工具名 | 说明 |
@@ -108,7 +110,7 @@ npm install
 | 工具名 | 说明 |
 | :--- | :--- |
 | `cherry_models` | 列出 Cherry Studio 中配置的全部模型 |
-| `cherry_sessions` | 列出或清理持久化多轮对话会话 |
+| `cherry_sessions` | 列出、读取详情 (`action="get"`) 或清理持久化多轮对话会话 |
 | `cherry_kb_list` | 列出 Cherry Studio 知识库（需配置 `CHERRY_API_KEY`） |
 | `cherry_kb_search` | 在 Cherry Studio 知识库中进行 RAG 语义检索 |
 | `cherry_mcp_list` | 列出 Cherry Studio 内托管的 MCP 服务 |

@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { spawnDetached } from "../core/discovery.mjs";
 import { callStreamableMcp } from "../core/httpClient.mjs";
+import { guardChildStdio, killProcessTree } from "../core/process.mjs";
 import { parseDshModelsFromYaml, updateDshDefaultModelYaml } from "./deepseekYaml.mjs";
 
 const DEFAULT_TIMEOUT_MS = 180_000;
@@ -274,9 +275,25 @@ export class DeepSeekHarnessAdapter {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     signal,
     onEvent,
+    onProgress,
   }) {
+    if (signal?.aborted) {
+      return { provider: this.id, status: "cancelled", sessionId: sessionId || null, output: "", error: "Task cancelled before execution" };
+    }
+
     const tempPatch = this._writeTempModelPatch(model, modelProvider);
-    const { command, args, shell, env } = this._spawnSpec(sessionId, tempPatch?.filePath);
+    let spawnSpec;
+    try {
+      spawnSpec = this._spawnSpec(sessionId, tempPatch?.filePath);
+    } catch (err) {
+      if (tempPatch?.filePath) {
+        try {
+          unlinkSync(tempPatch.filePath);
+        } catch {}
+      }
+      throw err;
+    }
+    const { command, args, shell, env } = spawnSpec;
 
     return new Promise((resolve, reject) => {
       const proc = spawn(command, args, {
@@ -286,8 +303,11 @@ export class DeepSeekHarnessAdapter {
         windowsHide: true,
         env,
       });
+      // EPIPE on stdin (child exits early) must never crash the MCP server.
+      guardChildStdio(proc);
 
       let settled = false;
+      let timer = null;
       let detectedSessionId = sessionId || null;
       let lastUsage = null;
       const textChunks = [];
@@ -298,7 +318,7 @@ export class DeepSeekHarnessAdapter {
       let eventCount = 0;
 
       const cleanup = () => {
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
         if (signal) signal.removeEventListener("abort", onAbort);
         if (tempPatch?.filePath) {
           try {
@@ -307,16 +327,7 @@ export class DeepSeekHarnessAdapter {
         }
       };
 
-      const killProc = () => {
-        try {
-          proc.kill("SIGTERM");
-          setTimeout(() => {
-            try {
-              if (!proc.killed) proc.kill("SIGKILL");
-            } catch {}
-          }, 2000);
-        } catch {}
-      };
+      const killProc = () => killProcessTree(proc);
 
       const finish = (status, extra = {}) => {
         if (settled) return;
@@ -342,15 +353,9 @@ export class DeepSeekHarnessAdapter {
         finish("cancelled", { error: "Task cancelled by caller" });
       };
 
-      if (signal) {
-        if (signal.aborted) {
-          onAbort();
-          return;
-        }
-        signal.addEventListener("abort", onAbort, { once: true });
-      }
+      signal?.addEventListener("abort", onAbort, { once: true });
 
-      const timer = setTimeout(() => {
+      timer = setTimeout(() => {
         killProc();
         finish("timeout", { error: `DeepSeek Harness timed out after ${timeoutMs}ms` });
       }, timeoutMs);
@@ -387,6 +392,7 @@ export class DeepSeekHarnessAdapter {
           finalMessages.push(ev.text);
         } else if (ev.type === "text" && typeof ev.text === "string") {
           textChunks.push(ev.text);
+          onProgress?.(textChunks.join(""));
         } else if (
           String(ev.type || "").toLowerCase().includes("tool") &&
           (ev.name || ev.toolName)
